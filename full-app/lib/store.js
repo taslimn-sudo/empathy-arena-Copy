@@ -36,3 +36,16 @@ export async function del(table, id) {
   const { error } = await client().from(table).delete().eq('id', id);
   if (error) throw new Error(error.message);
 }
+// Like list(), but keeps each row's id: [{ id, data }].
+export async function listRows(table, pin = null) {
+  if (!usingSupabase()) {
+    const out = [];
+    for (const [id, v] of T(table)) if (pin === null || T(table + '#pin').get(id) === pin) out.push({ id, data: v });
+    return out;
+  }
+  let q = client().from(table).select('id,data');
+  if (pin !== null) q = q.eq('pin', pin);
+  const { data, error } = await q.limit(5000);
+  if (error) throw new Error(error.message);
+  return data.map((r) => ({ id: r.id, data: r.data }));
+}

@@ -8,7 +8,7 @@ function parseJson(t) {
   const a = t.search(/[\[{]/), z = Math.max(t.lastIndexOf(']'), t.lastIndexOf('}'));
   return JSON.parse(t.slice(a, z + 1));
 }
-async function askJson(prompt) {
+export async function askJson(prompt) {
   if (aiMode() === 'mock') return mockAi(prompt);
   if (aiMode() === 'none') throw new Error('ANTHROPIC_API_KEY is not set');
   anth = anth || new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
