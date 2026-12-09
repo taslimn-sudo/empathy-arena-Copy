@@ -5,6 +5,21 @@ import { sign, verify, checkPasscode, throttle } from './auth.js';
 import { get, put, listRows } from './store.js';
 import { askJson } from './ai.js';
 
+const DOMAIN = () => (process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase().replace(/^@/, '');
+const CLIENT = () => (process.env.GOOGLE_CLIENT_ID || '').trim();
+const gateOn = () => !!(DOMAIN() && CLIENT());
+// Verify a Google ID token with Google, then require our client id, a verified email and the company domain.
+async function googleUser(idToken) {
+  const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken));
+  if (!r.ok) throw new Error('Google sign-in could not be verified');
+  const g = await r.json();
+  const email = String(g.email || '').toLowerCase();
+  if (g.aud !== CLIENT()) throw new Error('Sign-in was for a different app');
+  if (String(g.email_verified) !== 'true') throw new Error('Email is not verified');
+  if (!email.endsWith('@' + DOMAIN()) || g.hd !== DOMAIN()) throw new Error('Please sign in with your @' + DOMAIN() + ' email');
+  return { email, name: g.name || email.split('@')[0] };
+}
+
 const TABLE = { bank: 'kb', sessions: 'sessions', players: 'players', profiles: 'profiles' };
 const ok = (json) => ({ status: 200, json });
 const err = (status, m) => ({ status, json: { error: m } });
@@ -31,9 +46,20 @@ export async function rt(body, token, ip) {
     if (!good) return err(401, 'Wrong passcode');
     return ok({ token: sign({ uid: 'owner', owner: true }, 12 * 3600 * 1000), uid: 'owner', owner: true });
   }
+  if (op === 'config') return ok({ gate: gateOn(), clientId: gateOn() ? CLIENT() : '', domain: DOMAIN() });
+  if (op === 'google') {
+    if (!gateOn()) return err(400, 'Google sign-in is not set up');
+    if (!throttle('g:' + ip, 20, 60000)) return err(429, 'Too many attempts. Wait a minute.');
+    try {
+      const g = await googleUser(String(body.credential || ''));
+      const uid = 'u' + crypto.createHash('sha256').update(g.email).digest('base64url').slice(0, 14);
+      return ok({ uid, owner: false, name: g.name, email: g.email, token: sign({ uid, owner: false, email: g.email }, 30 * 24 * 3600 * 1000) });
+    } catch (e) { return err(401, e.message); }
+  }
   if (op === 'whoami') {
     const u = who(token);
     if (u) return ok({ uid: u.uid, owner: u.owner, token });
+    if (gateOn()) return err(401, 'Sign in with Google');
     if (!throttle('mint:' + ip, 60, 60000)) return err(429, 'Too many requests');
     const uid = 'a' + crypto.randomBytes(9).toString('base64url').replace(/[^A-Za-z0-9]/g, 'x');
     return ok({ uid, owner: false, token: sign({ uid, owner: false }, 120 * 24 * 3600 * 1000) });
